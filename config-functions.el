@@ -136,6 +136,93 @@ buffer in current window."
     (set-window-buffer (next-window) (get-buffer-create "*Dailies Preview*"))
     (dailies--update-preview)))
 
+(defvar-local meetings--saved-window-config nil
+  "Window configuration saved before entering the meetings view.")
+
+(defun meetings--current-entry ()
+  "Return the meeting filename on the current line, or nil."
+  (unless (eobp)
+    (string-trim (thing-at-point 'line t))))
+
+(defun meetings--update-preview ()
+  "Update *Meetings Preview* with the highlighted meeting's content."
+  (when (string= (buffer-name) "*Meetings*")
+    (let* ((entry (meetings--current-entry))
+           (filepath (when entry
+                       (expand-file-name entry
+                                         (expand-file-name "Work/Meetings" notes-directory))))
+           (preview-buf (get-buffer-create "*Meetings Preview*")))
+      (with-current-buffer preview-buf
+        (unless (eq major-mode 'org-mode)
+          (org-mode)
+          (read-only-mode 1))
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (if (and filepath (file-exists-p filepath))
+              (insert-file-contents filepath)
+            (insert (format "No note for %s\n" (or entry "?")))))))))
+
+(defun meetings--quit ()
+  "Quit the meetings view, restoring the previous window configuration."
+  (interactive)
+  (let ((saved-config meetings--saved-window-config))
+    (kill-buffer "*Meetings*")
+    (when saved-config
+      (set-window-configuration saved-config))))
+
+(defun meetings--open-current ()
+  "Open the meeting note for the current entry, restoring windows first."
+  (interactive)
+  (when-let ((entry (meetings--current-entry)))
+    (let ((filepath (expand-file-name entry
+                                      (expand-file-name "Work/Meetings" notes-directory)))
+          (saved-config meetings--saved-window-config))
+      (kill-buffer "*Meetings*")
+      (when saved-config
+        (set-window-configuration saved-config))
+      (find-file filepath))))
+
+(defun show-meetings ()
+  "Show a navigable list of meeting notes with a live preview."
+  (interactive)
+  (let* ((meetings-dir (expand-file-name "Work/Meetings" notes-directory))
+         (entries (when (file-directory-p meetings-dir)
+                    (sort (directory-files meetings-dir nil
+                                           "^[0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\}.*\\.\\(org\\|md\\)$")
+                          #'string>)))
+         (list-buf (get-buffer-create "*Meetings*")))
+    (with-current-buffer list-buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (if entries
+            (dolist (e entries) (insert e "\n"))
+          (insert "No meeting notes found.\n")))
+      (goto-char (point-min))
+      (hl-line-mode 1)
+      (let ((map (make-sparse-keymap)))
+        (define-key map (kbd "n") #'next-line)
+        (define-key map (kbd "p") #'previous-line)
+        (define-key map (kbd "j") #'next-line)
+        (define-key map (kbd "k") #'previous-line)
+        (define-key map (kbd "RET") #'meetings--open-current)
+        (define-key map (kbd "q") #'meetings--quit)
+        (use-local-map map))
+      (add-hook 'post-command-hook #'meetings--update-preview nil t)
+      (add-hook 'kill-buffer-hook
+                (lambda ()
+                  (when-let ((w (get-buffer-window "*Meetings Preview*")))
+                    (delete-window w))
+                  (when (get-buffer "*Meetings Preview*")
+                    (kill-buffer "*Meetings Preview*")))
+                nil t)
+      (setq-local meetings--saved-window-config (current-window-configuration))
+      (read-only-mode 1))
+    (delete-other-windows)
+    (switch-to-buffer list-buf)
+    (split-window-right 45)
+    (set-window-buffer (next-window) (get-buffer-create "*Meetings Preview*"))
+    (meetings--update-preview)))
+
 (defun todos--shell-cmd (script paths &optional flags)
   "Run SCRIPT with PATHS expanded and optional FLAGS passed as-is."
   (let* ((expanded-paths (mapcar #'expand-file-name paths))

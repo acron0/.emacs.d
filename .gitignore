@@ -40,3 +40,4 @@ magithub/
 node_modules/
 package-lock.json
 .desktop*
+eln-cache/
